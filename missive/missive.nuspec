@@ -2,32 +2,36 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>missive</id>
-    <version>11.29.0</version>
+    <version>11.41.0</version>
     <title>Missive</title>
-    <authors>Missive</authors>
+    <authors>Heliom Inc.</authors>
     <owners>Graphixa</owners>
-    <summary>Team email and chat from Missive. This package installs Missive using the official Windows installer downloaded from Missive at install time.</summary>
+    <summary>Team email and chat from Missive. Installs the official Windows app, downloaded from Missive at install time.</summary>
     <description><![CDATA[
-[Missive](https://missiveapp.com) is team email and chat for productive teams—the application, name, and branding are from **Missive** (see [Terms](https://missiveapp.com/terms)).
+[Missive](https://missiveapp.com) is team email and chat from **Heliom Inc.** The desktop app is free to install. Missive is paid software with a [30-day trial](https://missiveapp.com/pricing) (no credit card required); a subscription is required after the trial. This package does not include a license key. See the [terms](https://missiveapp.com/terms).
 
 ## This Chocolatey package
 
-- Downloads the Windows installer at install time from Missive’s official URL (`https://mail.missiveapp.com/download/win`); the package does **not** redistribute Missive binaries.
-- Installs to `%ChocolateyToolsLocation%\Missive` (typically `C:\tools\Missive`) using Missive’s silent installer switches.
-- Creates all-users Start Menu and Public Desktop shortcuts to `Missive.exe` under that folder.
+- Downloads the Windows installer for this package version from Missive's official CDN (`downloads.missiveapp.com`). The package does not redistribute Missive binaries.
+- Installs to `%ChocolateyToolsLocation%\Missive` (typically `C:\tools\Missive`) with the installer's silent switch.
+- Creates an all-users Start Menu shortcut and, unless `/NoDesktopShortcut` is passed, a Public Desktop shortcut.
+
+## Package parameters
+
+- `/NoDesktopShortcut` - skip the Public Desktop shortcut. An existing one from an earlier install is removed. Example: `choco install missive --params "/NoDesktopShortcut"`
 
 ## Notes
 
-- This is a **community-maintained** Chocolatey package. It is not published by Missive unless they choose to adopt it. If Missive requests changes or removal, the package maintainer will cooperate.
+- This is a community-maintained Chocolatey package. It is not published by Missive unless they choose to adopt it.
 - Package source: [missive-chocolatey on GitHub](https://github.com/Graphixa/missive-chocolatey).
 ]]></description>
-    <copyright>Copyright Missive</copyright>
+    <copyright>Copyright 2026 Heliom Inc.</copyright>
     <projectUrl>https://missiveapp.com</projectUrl>
     <packageSourceUrl>https://github.com/Graphixa/missive-chocolatey</packageSourceUrl>
     <docsUrl>https://missiveapp.com/help</docsUrl>
     <licenseUrl>https://missiveapp.com/terms</licenseUrl>
     <iconUrl>https://cdn.jsdelivr.net/gh/Graphixa/missive-chocolatey@main/assets/missive.png</iconUrl>
-    <tags>missive email chat mail collaboration team-chat community productivity</tags>
+    <tags>missive email chat mail collaboration team productivity trial</tags>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <releaseNotes>https://missiveapp.com/changelog</releaseNotes>
   </metadata>

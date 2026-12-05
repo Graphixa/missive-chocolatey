@@ -1,53 +1,32 @@
 $ErrorActionPreference = 'Stop'
 
-$MissiveDownloadUrl = 'https://mail.missiveapp.com/download/win'
+Get-Process -Name 'Missive' -ErrorAction SilentlyContinue | Stop-Process -Force
 
-$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-. (Join-Path $toolsDir 'helpers.ps1')
+$installDir = Join-Path (Get-ToolsLocation) 'Missive'
+$exePath = Join-Path $installDir 'Missive.exe'
 
-$InstallPath = Get-MissiveInstallRoot
-$ExePath = Join-Path $InstallPath 'Missive.exe'
-$StartMenuShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Missive.lnk'
-$PublicDesktopShortcut = Join-Path $env:Public 'Desktop\Missive.lnk'
-
-try {
-    $chocoPkgName = if ($env:ChocolateyPackageName) { $env:ChocolateyPackageName } else { 'missive' }
-
-    $silent = @(
-        '/S'
-        "/D=$InstallPath"
-    ) -join ' '
-
-    $packageArgs = @{
-        packageName    = $chocoPkgName
-        fileType       = 'exe'
-        url            = $MissiveDownloadUrl
-        silentArgs     = $silent
-        checksum       = '3bb7b755a4edbed1119d273dc66c6d71ba7ac3d4b241901ae8c4b51a05b35014'
-        checksumType   = 'sha256'
-        validExitCodes = @(0)
-    }
-
-    Write-MissiveLog "Installing from $MissiveDownloadUrl"
-    Write-MissiveLog "Silent arguments: $silent"
-    Install-ChocolateyPackage @packageArgs
-
-    if (-not (Test-Path -LiteralPath $ExePath)) {
-        throw "Expected executable not found at $ExePath after install."
-    }
-
-    Write-MissiveLog 'Creating all-users shortcuts.'
-    New-MissiveShortcut -TargetPath $ExePath -ShortcutPath $StartMenuShortcut -WorkingDirectory $InstallPath
-    New-MissiveShortcut -TargetPath $ExePath -ShortcutPath $PublicDesktopShortcut -WorkingDirectory $InstallPath
-
-    foreach ($p in @($StartMenuShortcut, $PublicDesktopShortcut)) {
-        if (-not (Test-Path -LiteralPath $p)) {
-            throw "Shortcut was not created: $p"
-        }
-    }
-
-    Write-MissiveLog 'Missive install completed successfully.'
-}
-finally {
+$packageArgs = @{
+    packageName    = $env:ChocolateyPackageName
+    fileType       = 'EXE'
+    url            = 'https://downloads.missiveapp.com/11.41.0/Missive%20Setup%2011.41.0.exe'
+    checksum       = '72a630a0673af469d3ac83131e388dac31b1ed7bdce06dd35b270f9ea922c5cf'
+    checksumType   = 'sha256'
+    silentArgs     = "/S /D=$installDir"
+    validExitCodes = @(0)
 }
 
+Install-ChocolateyPackage @packageArgs
+
+if (-not (Test-Path -LiteralPath $exePath)) {
+    throw "Expected executable not found at $exePath after install."
+}
+
+$params = Get-PackageParameters
+$startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Missive.lnk'
+$desktop = Join-Path $env:Public 'Desktop\Missive.lnk'
+Install-ChocolateyShortcut -ShortcutFilePath $startMenu -TargetPath $exePath -WorkingDirectory $installDir
+if ($params.NoDesktopShortcut) {
+    if (Test-Path -LiteralPath $desktop) { Remove-Item -LiteralPath $desktop -Force }
+} else {
+    Install-ChocolateyShortcut -ShortcutFilePath $desktop -TargetPath $exePath -WorkingDirectory $installDir
+}

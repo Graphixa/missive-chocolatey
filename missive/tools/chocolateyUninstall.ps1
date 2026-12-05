@@ -1,80 +1,43 @@
 $ErrorActionPreference = 'Stop'
 
-$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-. (Join-Path $toolsDir 'helpers.ps1')
+$installDir = Join-Path (Get-ToolsLocation) 'Missive'
+Get-Process -Name 'Missive' -ErrorAction SilentlyContinue | Stop-Process -Force
 
-$InstallPath = Get-MissiveInstallRoot
-$StartMenuShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Missive.lnk'
-$PublicDesktopShortcut = Join-Path $env:Public 'Desktop\Missive.lnk'
-
-Write-MissiveLog 'Starting Missive package uninstall.'
-
-$vendorUninstall = Get-MissiveVendorUninstallerPath -InstallPath $InstallPath
-if ($vendorUninstall) {
-    $chocoPkgName = if ($env:ChocolateyPackageName) { $env:ChocolateyPackageName } else { 'missive' }
-    Write-MissiveLog "Running vendor uninstaller via Chocolatey helper: $vendorUninstall"
-    $packageArgs = @{
-        packageName    = $chocoPkgName
-        fileType       = 'exe'
-        file           = $vendorUninstall
-        silentArgs     = '/S'
-        validExitCodes = @(0)
-    }
-    try {
-        Uninstall-ChocolateyPackage @packageArgs
-    } catch {
-        Write-MissiveLog "Vendor uninstall helper reported: $($_.Exception.Message)"
+$uninstaller = $null
+foreach ($name in @('Uninstall Missive.exe', 'Uninstall.exe')) {
+    $candidate = Join-Path $installDir $name
+    if (Test-Path -LiteralPath $candidate) {
+        $uninstaller = $candidate
+        break
     }
 }
 
-$entry = Get-MissiveUninstallEntry
-if ($entry) {
-    $quiet = $entry.QuietUninstallString
-    $uninstall = $entry.UninstallString
-    if ($quiet) {
-        Write-MissiveLog 'Running QuietUninstallString from registry.'
+if ($uninstaller) {
+    Uninstall-ChocolateyPackage -PackageName $env:ChocolateyPackageName -FileType 'EXE' -SilentArgs '/S' -File $uninstaller -ValidExitCodes @(0)
+}
+
+Get-Process -Name 'Missive' -ErrorAction SilentlyContinue | Stop-Process -Force
+
+if (Test-Path -LiteralPath $installDir) {
+    $removed = $false
+    for ($i = 0; $i -lt 10; $i++) {
         try {
-            cmd.exe /c $quiet | Out-Null
+            Remove-Item -LiteralPath $installDir -Recurse -Force -ErrorAction Stop
+            $removed = $true
+            break
         } catch {
-            Write-MissiveLog "Quiet uninstall reported: $($_.Exception.Message)"
+            Start-Sleep -Seconds 1
         }
     }
-    elseif ($uninstall) {
-        Write-MissiveLog 'Running UninstallString from registry (best-effort silent).'
-        $exe = $uninstall
-        $args = ''
-        if ($uninstall -match '^"([^"]+)"\s*(.*)$') {
-            $exe = $Matches[1]
-            $args = $Matches[2]
-        }
-        elseif ($uninstall -match '^(\S+)\s+(.*)$') {
-            $exe = $Matches[1]
-            $args = $Matches[2]
-        }
-        if ($exe -and (Test-Path -LiteralPath $exe)) {
-            $silent = if ($args) { "$args /S" } else { '/S' }
-            try {
-                Start-Process -FilePath $exe -ArgumentList $silent -Wait -PassThru | Out-Null
-            } catch {
-                Write-MissiveLog "Uninstall runner: $($_.Exception.Message)"
-            }
-        }
+    if (-not $removed -and (Test-Path -LiteralPath $installDir)) {
+        throw "Could not remove $installDir. A process still has it open."
     }
 }
 
-if (Test-Path -LiteralPath $InstallPath) {
-    Write-MissiveLog "Removing remaining install directory: $InstallPath"
-    try {
-        Remove-IfExists -Path $InstallPath
-    } catch {
-        Write-MissiveLog "Could not fully remove $InstallPath : $($_.Exception.Message)"
-    }
-}
-
-foreach ($lnk in @($StartMenuShortcut, $PublicDesktopShortcut)) {
+$startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Missive.lnk'
+$desktop = Join-Path $env:Public 'Desktop\Missive.lnk'
+foreach ($lnk in @($startMenu, $desktop)) {
     if (Test-Path -LiteralPath $lnk) {
-        Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $lnk -Force
     }
 }
-
-Write-MissiveLog 'Uninstall script finished.'

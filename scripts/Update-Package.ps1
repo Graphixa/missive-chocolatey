@@ -1,18 +1,6 @@
 <#
 .SYNOPSIS
-  Resolves the Missive installer, computes SHA256, detects version, and updates the Chocolatey package files.
-
-.DESCRIPTION
-  This repository is a Chocolatey Community downloader package. The updater:
-    - downloads from the canonical redirect URL
-    - follows redirects to the final installer URL
-    - computes SHA256 of the downloaded installer
-    - reads the installer file version when available
-    - updates:
-        - missive/missive.nuspec (version)
-        - missive/tools/chocolateyInstall.ps1 (checksum literal)
-        - missive/tools/resolved-installer.sha256
-        - missive/tools/VERIFICATION.txt
+  Resolves the Missive installer, computes SHA256, and updates the Chocolatey package.
 
 .NOTES
   Run from repository root: pwsh ./scripts/Update-Package.ps1
@@ -26,14 +14,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 function Get-NuspecVersionString {
-    <#
-        Chocolatey requires mostly-numeric versions. Prefer vendor file version; fall back to UTC timestamp.
-    #>
     param([Parameter(Mandatory)][string]$RawVersion)
     $clean = ($RawVersion -replace '[^\d\.]', '').Trim('.')
-    if ([string]::IsNullOrWhiteSpace($clean) -or $clean -eq '0.0.0') {
-        return (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd.HHmm')
-    }
+    if ([string]::IsNullOrWhiteSpace($clean)) { throw "No numeric version in '$RawVersion'." }
     $parts = @($clean.Split('.') | Where-Object { $_ -ne '' })
     for ($i = 0; $i -lt $parts.Length; $i++) {
         if ($parts[$i] -notmatch '^\d+$') { $parts[$i] = '0' }
@@ -58,25 +41,30 @@ function Set-XmlFirstMatchValue {
     $xml.Save($Path)
 }
 
-function Set-InstallScriptChecksumLiteral {
+function Write-Utf8IfChanged {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Content
+    )
+    $text = $Content.TrimEnd("`r", "`n") + "`n"
+    $existing = if (Test-Path -LiteralPath $Path) { [System.IO.File]::ReadAllText($Path) } else { '' }
+    if ($existing -ceq $text) { return }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($Path, $text, $utf8)
+}
+
+function Set-InstallScriptLiteral {
     param(
         [Parameter(Mandatory)][string]$InstallScriptPath,
-        [Parameter(Mandatory)][string]$Sha256LowerHex
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Value
     )
-    $n = $Sha256LowerHex.Trim().ToLowerInvariant()
-    if ($n -notmatch '^[a-f0-9]{64}$') { throw "Invalid SHA256: $Sha256LowerHex" }
-    $raw = Get-Content -LiteralPath $InstallScriptPath -Raw -Encoding UTF8
-    $pattern = "(?m)^\s*checksum\s*=\s*'([a-f0-9]{64})'\s*$"
-    $m = [regex]::Match($raw, $pattern, 'IgnoreCase')
-    if (-not $m.Success) {
-        throw "Could not update checksum literal in $InstallScriptPath (missing checksum = '...')."
-    }
-    if ($m.Groups[1].Value.ToLowerInvariant() -eq $n) {
-        return
-    }
-    $rx = [regex]"(?m)(^\s*checksum\s*=\s*')([a-f0-9]{64})(')"
-    $out = $rx.Replace($raw, "`${1}$n`${3}", 1)
-    Set-Content -LiteralPath $InstallScriptPath -Value $out -Encoding UTF8
+    $raw = [System.IO.File]::ReadAllText($InstallScriptPath)
+    $rx = [regex]"(?m)(^\s*$Name\s*=\s*')([^']*)(')"
+    $m = $rx.Match($raw)
+    if (-not $m.Success) { throw "Could not find $Name literal in $InstallScriptPath." }
+    if ($m.Groups[2].Value -ceq $Value) { return }
+    Write-Utf8IfChanged -Path $InstallScriptPath -Content ($rx.Replace($raw, "`${1}$Value`${3}", 1))
 }
 
 function Write-VerificationTxt {
@@ -88,58 +76,33 @@ function Write-VerificationTxt {
     )
     $content = @"
 VERIFICATION
+Verification is intended to assist the Chocolatey moderators and community
+in verifying that this package's contents are trustworthy.
 
-Purpose
-  This file helps moderators and maintainers confirm that the SHA256 in
-  tools\chocolateyInstall.ps1 matches the vendor installer the package
-  is intended to download. It is the same class of information Chocolatey
-  Community packages often include for downloaded binaries.
+The installer is not embedded. chocolateyInstall.ps1 downloads it at install
+time from Missive's official CDN. The checksum below is for that exact file.
 
-Package type
-  This is a community downloader package. The nupkg does not ship the Missive
-  installer. At install time, chocolateyInstall.ps1 uses Install-ChocolateyPackage
-  to download from the official URL below and validates with the SHA256
-  embedded in the install script.
+1. Download:
+   url: $ResolvedUrl
 
-Install-time download URL
-  (used in chocolateyInstall.ps1; may redirect to a versioned .exe on the vendor CDN)
-  $DownloadUrl
+   The redirect $DownloadUrl pointed at that
+   file when this package version was built. Use the url above to verify
+   this version; the redirect moves on when Missive ships a new build.
 
-Resolved URL
-  (final URL after redirects, recorded at the time this package metadata was
-  last updated; use this to fetch the same file the checksum is based on)
-  $ResolvedUrl
+2. SHA256, in PowerShell:
+   Get-FileHash -Algorithm SHA256 -LiteralPath <downloaded-file>
 
-Algorithm
-  SHA256
-
-Checksum:
-  $Sha256LowerHex
-
-How to verify
-  1) Download the installer (same bytes as a normal install) from the
-     Install-time download URL or Resolved URL above.
-  2) Save the file locally (name does not matter).
-  3) In PowerShell 5+:
-     Get-FileHash -Algorithm SHA256 -LiteralPath ".\<your-downloaded-file>.exe"
-  4) The Hash line must match the Checksum (hex, case-insensitive).
+   checksum: $Sha256LowerHex
 "@
-    $existing = if (Test-Path -LiteralPath $Path) {
-        (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
-    } else {
-        ''
-    }
-    if ($existing -ceq $content) { return }
-    Set-Content -LiteralPath $Path -Value $content -Encoding UTF8
+    Write-Utf8IfChanged -Path $Path -Content $content
 }
 
 $nuspecPath = Join-Path $RepoRoot 'missive\missive.nuspec'
 $toolsDir = Join-Path $RepoRoot 'missive\tools'
 $installScriptPath = Join-Path $toolsDir 'chocolateyInstall.ps1'
-$shaPath = Join-Path $toolsDir 'resolved-installer.sha256'
 $verificationPath = Join-Path $toolsDir 'VERIFICATION.txt'
 
-foreach ($p in @($nuspecPath, $installScriptPath, $shaPath, $verificationPath)) {
+foreach ($p in @($nuspecPath, $installScriptPath, $verificationPath)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "Missing required path: $p" }
 }
 
@@ -161,37 +124,25 @@ try {
         $fileStream = [System.IO.File]::Create($installer)
         try { $stream.CopyTo($fileStream) } finally { $fileStream.Dispose() }
     }
-    finally {
-        $response.Dispose()
-    }
+    finally { $response.Dispose() }
 
-    if (-not (Test-Path -LiteralPath $installer)) {
-        throw 'Download did not produce an installer file.'
+    if ($resolvedUrl -notmatch '^https://downloads\.missiveapp\.com/\d+(?:\.\d+){1,3}/') {
+        throw "Resolved URL is not a versioned Missive CDN installer: $resolvedUrl"
     }
 
     $sha256 = ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash).ToLowerInvariant()
     if ($sha256 -notmatch '^[a-f0-9]{64}$') { throw "Unexpected SHA256 output: $sha256" }
 
-    $fileVersion = ''
-    try {
-        $verInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
-        if ($verInfo.FileVersion) { $fileVersion = $verInfo.FileVersion.Trim() }
-    } catch { }
-
-    $rawVersion = if ($fileVersion) { $fileVersion } else { '0.0.0' }
-    $nuspecVersion = Get-NuspecVersionString -RawVersion $rawVersion
+    $urlVersion = if ($resolvedUrl -match 'downloads\.missiveapp\.com/(\d+(?:\.\d+){1,3})/') { $Matches[1] } else { '' }
+    $nuspecVersion = Get-NuspecVersionString -RawVersion $urlVersion
 
     Write-Host "Resolved URL: $resolvedUrl"
     Write-Host "SHA256:       $sha256"
-    Write-Host "FileVersion:  $fileVersion"
     Write-Host "NuspecVer:    $nuspecVersion"
 
     Set-XmlFirstMatchValue -Path $nuspecPath -XPath '/n:package/n:metadata/n:version' -Value $nuspecVersion
-    $existingSha = (Get-Content -LiteralPath $shaPath -Raw -Encoding UTF8).Trim()
-    if ($existingSha -cne $sha256) {
-        [System.IO.File]::WriteAllText($shaPath, $sha256)
-    }
-    Set-InstallScriptChecksumLiteral -InstallScriptPath $installScriptPath -Sha256LowerHex $sha256
+    Set-InstallScriptLiteral -InstallScriptPath $installScriptPath -Name 'url' -Value $resolvedUrl
+    Set-InstallScriptLiteral -InstallScriptPath $installScriptPath -Name 'checksum' -Value $sha256
     Write-VerificationTxt -Path $verificationPath -DownloadUrl $DownloadUrl -ResolvedUrl $resolvedUrl -Sha256LowerHex $sha256
 
     Write-Host 'Update complete.'
@@ -201,4 +152,3 @@ finally {
         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-

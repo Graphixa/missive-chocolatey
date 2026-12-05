@@ -1,36 +1,18 @@
 VERIFICATION
+Verification is intended to assist the Chocolatey moderators and community
+in verifying that this package's contents are trustworthy.
 
-Purpose
-  This file helps moderators and maintainers confirm that the SHA256 in
-  tools\chocolateyInstall.ps1 matches the vendor installer the package
-  is intended to download. It is the same class of information Chocolatey
-  Community packages often include for downloaded binaries.
+The installer is not embedded. chocolateyInstall.ps1 downloads it at install
+time from Missive's official CDN. The checksum below is for that exact file.
 
-Package type
-  This is a community downloader package. The nupkg does not ship the Missive
-  installer. At install time, chocolateyInstall.ps1 uses Install-ChocolateyPackage
-  to download from the official URL below and validates with the SHA256
-  embedded in the install script.
+1. Download:
+   url: https://downloads.missiveapp.com/11.41.0/Missive%20Setup%2011.41.0.exe
 
-Install-time download URL
-  (used in chocolateyInstall.ps1; may redirect to a versioned .exe on the vendor CDN)
-  https://mail.missiveapp.com/download/win
+   The redirect https://mail.missiveapp.com/download/win pointed at that
+   file when this package version was built. Use the url above to verify
+   this version; the redirect moves on when Missive ships a new build.
 
-Resolved URL
-  (final URL after redirects, recorded at the time this package metadata was
-  last updated; use this to fetch the same file the checksum is based on)
-  https://downloads.missiveapp.com/11.29.0/Missive%20Setup%2011.29.0.exe
+2. SHA256, in PowerShell:
+   Get-FileHash -Algorithm SHA256 -LiteralPath <downloaded-file>
 
-Algorithm
-  SHA256
-
-Checksum:
-  3bb7b755a4edbed1119d273dc66c6d71ba7ac3d4b241901ae8c4b51a05b35014
-
-How to verify
-  1) Download the installer (same bytes as a normal install) from the
-     Install-time download URL or Resolved URL above.
-  2) Save the file locally (name does not matter).
-  3) In PowerShell 5+:
-     Get-FileHash -Algorithm SHA256 -LiteralPath ".\<your-downloaded-file>.exe"
-  4) The Hash line must match the Checksum (hex, case-insensitive).
+   checksum: 72a630a0673af469d3ac83131e388dac31b1ed7bdce06dd35b270f9ea922c5cf

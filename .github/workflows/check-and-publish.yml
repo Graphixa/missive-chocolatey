@@ -1,15 +1,9 @@
-# Checks for a new Missive installer, updates the package, smoke-tests when metadata changes,
-# commits to GitHub, then (by default) pushes the .nupkg to Chocolatey Community.
+# Daily: if the Missive installer version is higher than HEAD, pin the new URL and
+# checksum, smoke-test, push the .nupkg to Chocolatey, then commit to GitHub.
+# Chocolatey push happens before the git commit so a failed push is retried next run.
 #
-# Flow when Missive ships a new build (files differ from HEAD):
-#   1) Update-Package.ps1 — download, SHA256, update nuspec + tools
-#   2) Full smoke (install + uninstall)
-#   3) Commit + push to GitHub
-#   4) Pack + verify the .nupkg again, then push to Chocolatey (if CHOCOLATEY_API_KEY is set)
-#
-# When nothing changed vs HEAD: fast pack + verify only; no commit; no Chocolatey push.
-#
-# Testing without publishing: scheduled runs only update + smoke + commit. To publish, run manually with "Push to Chocolatey" turned ON.
+# Manual runs only report and pack unless "Push to Chocolatey" is turned on.
+# When the version did not increase: fast pack + verify only.
 name: Check and publish
 
 on:
@@ -18,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       push_to_chocolatey:
-        description: 'After a successful update + smoke, push .nupkg to Chocolatey (needs CHOCOLATEY_API_KEY). Turn OFF while testing without publishing.'
+        description: 'Manual run only. Publish to Chocolatey if the installer version increased (needs CHOCOLATEY_API_KEY). Scheduled runs publish on their own.'
         type: boolean
         default: false
       skip_duplicate_on_push:
@@ -61,87 +55,109 @@ jobs:
         shell: pwsh
         run: ./scripts/Update-Package.ps1
 
-      - name: Stage update and detect changes vs HEAD
+      - name: Detect a newer installer version
         id: upstream
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
-          git add missive/missive.nuspec missive/tools/chocolateyInstall.ps1 missive/tools/resolved-installer.sha256 missive/tools/VERIFICATION.txt
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          function Get-NuspecVersion([string]$XmlText) {
+            [xml]$xml = $XmlText
+            $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+            $ns.AddNamespace('n', 'http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd')
+            $node = $xml.SelectSingleNode('/n:package/n:metadata/n:version', $ns)
+            if (-not $node) { throw 'nuspec version element not found' }
+            return $node.InnerText.Trim()
+          }
+
+          $tracked = @(
+            'missive/missive.nuspec'
+            'missive/tools/chocolateyInstall.ps1'
+            'missive/tools/VERIFICATION.txt'
+          )
+          $newVer = Get-NuspecVersion (Get-Content -LiteralPath $tracked[0] -Raw -Encoding UTF8)
+          $oldText = git show 'HEAD:missive/missive.nuspec'
+          if ($LASTEXITCODE -ne 0) { throw 'git show of nuspec failed' }
+          $oldVer = Get-NuspecVersion $oldText
+          Write-Host "HEAD version:     $oldVer"
+          Write-Host "Upstream version: $newVer"
+
+          git add -- $tracked
           git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host 'No upstream metadata change vs HEAD; skipping smoke and commit.'
-            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'changed=false' -Encoding utf8
+          $filesChanged = ($LASTEXITCODE -ne 0)
+          git reset -q -- $tracked
+
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "version=$newVer" -Encoding utf8
+          if ([version]$newVer -gt [version]$oldVer) {
+            Write-Host "Missive version increased ($oldVer -> $newVer). Will publish."
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'increased=true' -Encoding utf8
           } else {
-            Write-Host 'Upstream metadata changed; will run full smoke test before commit.'
-            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'changed=true' -Encoding utf8
+            if ($filesChanged) {
+              Write-Host "Installer metadata changed but the nuspec version did not increase ($newVer). Not publishing."
+            } else {
+              Write-Host "Missive version unchanged ($newVer)."
+            }
+            git checkout -- $tracked
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'increased=false' -Encoding utf8
           }
           exit 0
 
-      - name: Full smoke test (pack, verify, install, uninstall) — only when upstream changed
-        if: ${{ steps.upstream.outputs.changed == 'true' }}
+      - name: Full smoke test (pack, verify, install, uninstall)
+        if: ${{ steps.upstream.outputs.increased == 'true' && (github.event_name == 'schedule' || inputs.push_to_chocolatey) }}
         shell: pwsh
         run: ./scripts/Test-Package.ps1 -SmokeTest
 
-      - name: Commit metadata and tools when upstream changed
-        if: ${{ steps.upstream.outputs.changed == 'true' }}
-        shell: pwsh
-        run: |
-          Set-StrictMode -Version Latest
-          $ErrorActionPreference = 'Stop'
-          git add missive/missive.nuspec missive/tools/chocolateyInstall.ps1 missive/tools/resolved-installer.sha256 missive/tools/VERIFICATION.txt
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
-            throw 'Expected staged metadata changes after smoke test.'
-          }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update Missive installer metadata"
-          git push
-
-      # After smoke + commit: publish to Chocolatey (manual only while testing).
       - name: Set up .NET (nuget push)
-        if: >-
-          ${{ success() &&
-              steps.upstream.outputs.changed == 'true' &&
-              (github.event_name == 'workflow_dispatch' && inputs.push_to_chocolatey == true) }}
+        if: ${{ success() && steps.upstream.outputs.increased == 'true' && (github.event_name == 'schedule' || inputs.push_to_chocolatey) }}
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '8.0.x'
 
       - name: Pack + verify (immediately before Chocolatey push)
-        if: >-
-          ${{ success() &&
-              steps.upstream.outputs.changed == 'true' &&
-              (github.event_name == 'workflow_dispatch' && inputs.push_to_chocolatey == true) }}
+        if: ${{ success() && steps.upstream.outputs.increased == 'true' && (github.event_name == 'schedule' || inputs.push_to_chocolatey) }}
         shell: pwsh
         run: ./scripts/Test-Package.ps1
 
       - name: Push to Chocolatey Community
-        if: >-
-          ${{ success() &&
-              steps.upstream.outputs.changed == 'true' &&
-              (github.event_name == 'workflow_dispatch' && inputs.push_to_chocolatey == true) }}
+        if: ${{ success() && steps.upstream.outputs.increased == 'true' && (github.event_name == 'schedule' || inputs.push_to_chocolatey) }}
         env:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
-          EVENT_NAME: ${{ github.event_name }}
           SKIP_DUP: ${{ github.event_name != 'workflow_dispatch' || inputs.skip_duplicate_on_push }}
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
           if (-not $env:CHOCOLATEY_API_KEY) {
-            Write-Host 'CHOCOLATEY_API_KEY is not set; skipping Chocolatey push.'
-            exit 0
+            throw 'CHOCOLATEY_API_KEY is not set. Add it as a repository secret before this can publish.'
           }
           $nupkg = Get-ChildItem -Path 'missive' -Filter '*.nupkg' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $nupkg) { throw 'No .nupkg found after pack.' }
-          $args = @('nuget', 'push', $nupkg.FullName, '--api-key', $env:CHOCOLATEY_API_KEY, '--source', 'https://push.chocolatey.org/')
-          if ($env:SKIP_DUP -in @('true', 'True', '1')) { $args += '--skip-duplicate' }
-          & dotnet @args
+          $pushArgs = @('nuget', 'push', $nupkg.FullName, '--api-key', $env:CHOCOLATEY_API_KEY, '--source', 'https://push.chocolatey.org/')
+          if ($env:SKIP_DUP -in @('true', 'True', '1')) { $pushArgs += '--skip-duplicate' }
+          & dotnet @pushArgs
+          if ($LASTEXITCODE -ne 0) { throw "dotnet nuget push failed with exit code $LASTEXITCODE" }
 
-      - name: Pack + verify (fast) — when upstream unchanged
-        if: ${{ steps.upstream.outputs.changed == 'false' }}
+      - name: Commit updated package
+        if: ${{ success() && steps.upstream.outputs.increased == 'true' && (github.event_name == 'schedule' || inputs.push_to_chocolatey) }}
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          git add missive/missive.nuspec missive/tools/chocolateyInstall.ps1 missive/tools/VERIFICATION.txt
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            throw 'Expected package changes to commit after publish.'
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update Missive to ${{ steps.upstream.outputs.version }}"
+          git push
+
+      - name: Pack + verify (fast) — when not publishing
+        if: ${{ steps.upstream.outputs.increased != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.push_to_chocolatey) }}
         shell: pwsh
         run: ./scripts/Test-Package.ps1
 
