@@ -64,6 +64,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
 
           function Get-NuspecVersion([string]$XmlText) {
+            # git show keeps the file's UTF-8 BOM, and [xml] rejects a string that starts with it.
+            $XmlText = $XmlText.TrimStart([char]0xFEFF)
             [xml]$xml = $XmlText
             $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
             $ns.AddNamespace('n', 'http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd')
@@ -78,9 +80,9 @@ jobs:
             'missive/tools/VERIFICATION.txt'
           )
           $newVer = Get-NuspecVersion (Get-Content -LiteralPath $tracked[0] -Raw -Encoding UTF8)
-          $oldText = git show 'HEAD:missive/missive.nuspec'
+          $oldLines = @(git show 'HEAD:missive/missive.nuspec')
           if ($LASTEXITCODE -ne 0) { throw 'git show of nuspec failed' }
-          $oldVer = Get-NuspecVersion $oldText
+          $oldVer = Get-NuspecVersion ($oldLines -join "`n")
           Write-Host "HEAD version:     $oldVer"
           Write-Host "Upstream version: $newVer"
 
@@ -154,10 +156,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore: update Missive to ${{ steps.upstream.outputs.version }}"
+          if ($LASTEXITCODE -ne 0) { throw "git commit failed with exit code $LASTEXITCODE" }
           git push
+          if ($LASTEXITCODE -ne 0) { throw "git push failed with exit code $LASTEXITCODE" }
 
       - name: Pack + verify (fast) — when not publishing
-        if: ${{ steps.upstream.outputs.increased != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.push_to_chocolatey) }}
+        if: ${{ success() && (steps.upstream.outputs.increased != 'true' || (github.event_name == 'workflow_dispatch' && !inputs.push_to_chocolatey)) }}
         shell: pwsh
         run: ./scripts/Test-Package.ps1
 
