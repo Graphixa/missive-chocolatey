@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>missive</id>
-    <version>11.41.0</version>
+    <version>11.41.0.20261210</version>
     <title>Missive</title>
     <authors>Heliom Inc.</authors>
     <owners>Graphixa</owners>

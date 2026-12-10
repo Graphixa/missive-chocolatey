@@ -75,7 +75,9 @@ try {
     $ns = New-Object System.Xml.XmlNamespaceManager($nuspec.NameTable)
     $ns.AddNamespace('n', 'http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd')
     $version = $nuspec.SelectSingleNode('/n:package/n:metadata/n:version', $ns).InnerText
-    if ($expectedUrl -notmatch [regex]::Escape($version)) {
+    $softwareVersion = $version
+    if ($version -match '^(\d+\.\d+\.\d+)\.\d{8}$') { $softwareVersion = $Matches[1] }
+    if ($expectedUrl -notmatch [regex]::Escape($softwareVersion)) {
         throw "nuspec version $version is not in the installer URL $expectedUrl"
     }
 
