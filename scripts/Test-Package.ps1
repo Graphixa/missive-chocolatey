@@ -124,9 +124,13 @@ try {
 
         $sm = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Missive.lnk'
         $pd = Join-Path $env:Public 'Desktop\Missive.lnk'
+        $shell = New-Object -ComObject Shell.Application
         foreach ($p in @($sm, $pd)) {
             if (-not (Test-Path -LiteralPath $p)) { throw "Missing shortcut: $p" }
-            Write-TestLog "OK: $p"
+            $item = $shell.NameSpace((Split-Path $p)).ParseName((Split-Path $p -Leaf))
+            $aumid = $item.ExtendedProperty('System.AppUserModel.ID')
+            if ($aumid -ne 'com.missiveapp.win') { throw "AppUserModelID on $p is '$aumid'" }
+            Write-TestLog "OK: $p ($aumid)"
         }
 
         & choco uninstall missive -y --force

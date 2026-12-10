@@ -14,7 +14,7 @@
 
 - Downloads the Windows installer for this package version from Missive's official CDN (`downloads.missiveapp.com`). The package does not redistribute Missive binaries.
 - Installs to `%ChocolateyToolsLocation%\Missive` (typically `C:\tools\Missive`) with the installer's silent switch.
-- Creates an all-users Start Menu shortcut and, unless `/NoDesktopShortcut` is passed, a Public Desktop shortcut.
+- Creates an all-users Start Menu shortcut and, unless `/NoDesktopShortcut` is passed, a Public Desktop shortcut. Both shortcuts carry Missive's window id `com.missiveapp.win`, so a Windows 11 taskbar pin matches the running app on first logon.
 
 ## Package parameters
 
